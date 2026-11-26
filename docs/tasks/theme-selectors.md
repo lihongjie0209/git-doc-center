@@ -34,4 +34,4 @@ export async function resolveThemeVersion(
 - 最终 typecheck、248 个单元测试、17 个真实集成测试、格式检查通过；核心行覆盖率 98.96%，各文件四项均达到 81% 门槛。
 - Docker 编译后服务验证了私服 latest/range 查询与认证，并通过原有站点、Git/NPM 资源及浏览器交互回归。
 - 子 Agent 已确认 accepted 和交接完成；按用户要求关闭对应 Herdr pane。
-- 实现提交：待提交后补记。
+- 实现提交：`e5b9895ccfe8c433fcb509303b9a98895ef286c4`。
