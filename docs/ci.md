@@ -1,6 +1,6 @@
 # CI 与 GitHub Release
 
-`.github/workflows/release.yaml` 是唯一验证与发布流水线，替换旧 `test.yaml`。`main`、`0.1.x` 的 push 和以这两个分支为目标的 PR 自动验证、打包；`0.1.*` tag push 验证后发布。后续开发默认在 `0.1.x`，首版 tag 为 `0.1.0`，不使用 `v` 前缀。流水线不创建或推送 tag，也不发布 npm 包或 GHCR 镜像。
+`.github/workflows/release.yaml` 是唯一验证与发布流水线，替换旧 `test.yaml`。`main`、`0.1.x` 的 push 和以这两个分支为目标的 PR 自动验证、打包；`0.1.*` tag push 验证后发布。还支持手动 workflow_dispatch 验证指定 ref（不会触发 Release job）。后续开发默认在 `0.1.x`，首版 tag 为 `0.1.0`，不使用 `v` 前缀。流水线不创建或推送 tag，也不发布 npm 包或 GHCR 镜像。
 
 ## 验证与产物
 
