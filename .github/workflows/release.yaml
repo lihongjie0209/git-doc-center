@@ -1,6 +1,7 @@
 name: Validate and release
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, 0.1.x]
     tags: ["0.1.*"]
