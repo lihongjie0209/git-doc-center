@@ -14,6 +14,7 @@ import { createResourceServices } from "./resource-services.js";
 export interface Release {
   id: string;
   config: WorkspaceConfig;
+  themeVersions: Record<string, string>;
   repositories: RepositoryRegistry;
   themes: Map<string, ThemeArtifact>;
   runtimes: Map<string, RenderPool>;
@@ -27,6 +28,7 @@ export class Platform {
   readonly repositoryArchives = new Map<string, Repository>();
   lastError?: string;
   private queue = Promise.resolve();
+  private refreshing?: Promise<boolean>;
   private timer?: NodeJS.Timeout;
   private manager: ThemeManager;
   private state?: StateStore;
@@ -34,6 +36,7 @@ export class Platform {
   private history: Array<{
     config: WorkspaceConfig;
     refs: Record<string, Record<string, string>>;
+    themeVersions: Record<string, string>;
   }> = [];
   constructor(
     readonly bootstrap: BootstrapConfig,
@@ -74,6 +77,7 @@ export class Platform {
     config: WorkspaceConfig,
     pinnedRefs?: Record<string, Record<string, string>>,
     remember = true,
+    pinnedThemeVersions?: Record<string, string>,
   ) {
     if (this.closed) throw new Error("Platform closed");
     const themes = new Map<string, ThemeArtifact>();
@@ -108,10 +112,27 @@ export class Platform {
         entries.set(id, repo);
       }
       const repositories = new RepositoryRegistry(entries);
+      // Resolve moving selectors before the no-op check: tag changes need no Git/config edit.
+      const themeVersions: Record<string, string> = {};
+      const resolutions = new Map<string, Promise<string>>();
+      for (const [siteId, site] of Object.entries(config.sites)) {
+        if (pinnedThemeVersions) {
+          const version = pinnedThemeVersions[siteId];
+          if (!version)
+            throw new Error(`Missing pinned theme version: ${siteId}`);
+          themeVersions[siteId] = version;
+        } else {
+          const key = JSON.stringify(site.theme);
+          if (!resolutions.has(key))
+            resolutions.set(key, this.manager.resolveVersion(site.theme));
+          themeVersions[siteId] = await resolutions.get(key)!;
+        }
+      }
       const id = createHash("sha256")
         .update(
           JSON.stringify({
             config,
+            themeVersions,
             refs: [...entries.values()].map((repo) => repo.frozenRefs),
           }),
         )
@@ -126,7 +147,10 @@ export class Platform {
         this.root,
       );
       for (const [id, site] of Object.entries(config.sites)) {
-        const artifact = await this.manager.install(site.theme);
+        const artifact = await this.manager.install({
+          ...site.theme,
+          version: themeVersions[id],
+        });
         themes.set(id, artifact);
         if (!runtimes.has(artifact.id))
           runtimes.set(
@@ -153,6 +177,7 @@ export class Platform {
       const release: Release = {
         id,
         config,
+        themeVersions,
         repositories,
         themes,
         runtimes,
@@ -166,6 +191,7 @@ export class Platform {
         JSON.stringify({
           id,
           config,
+          themeVersions,
           refs: Object.fromEntries(
             [...entries].map(([key, repo]) => [key, repo.frozenRefs]),
           ),
@@ -175,11 +201,12 @@ export class Platform {
         join(this.root, "last-good.json.tmp"),
         join(this.root, "last-good.json"),
       );
-      this.state?.record(id, config);
+      this.state?.record(id, config, themeVersions);
       const old = this.current;
       if (old && remember) {
         this.history.push({
           config: old.config,
+          themeVersions: { ...old.themeVersions },
           refs: Object.fromEntries(
             [...old.repositories.entries].map(([key, repo]) => [
               key,
@@ -205,8 +232,9 @@ export class Platform {
       throw error;
     }
   }
-  async refresh(): Promise<boolean> {
-    return this.enqueue(async () => {
+  refresh(): Promise<boolean> {
+    if (this.refreshing) return this.refreshing;
+    const operation = this.enqueue(async () => {
       try {
         let config = this.current!.config;
         const remote = this.bootstrap.remote;
@@ -235,12 +263,22 @@ export class Platform {
         return false;
       }
     });
+    this.refreshing = operation;
+    void operation.finally(() => {
+      if (this.refreshing === operation) this.refreshing = undefined;
+    });
+    return operation;
   }
   async rollback() {
     return this.enqueue(async () => {
       const previous = this.history.at(-1);
       if (!previous) throw new Error("No previous release");
-      const result = await this.prepare(previous.config, previous.refs, false);
+      const result = await this.prepare(
+        previous.config,
+        previous.refs,
+        false,
+        previous.themeVersions,
+      );
       this.history.pop();
       return result;
     });

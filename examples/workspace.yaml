@@ -27,6 +27,7 @@ sites:
     #     basePath: /help/docs
     theme:
       package: "@company/portal-theme"
+      # 也可使用 "latest"、"beta"、"^1.2.0"、"~1.2.3" 等。
       version: 1.0.0
       registry: https://npm.example.com/
     options: {}

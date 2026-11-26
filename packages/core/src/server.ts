@@ -26,6 +26,7 @@ export function createServer(platform: Platform) {
   server.get("/health", async () => ({
     ready: !!platform.current,
     release: platform.current?.id,
+    themeVersions: platform.current?.themeVersions,
   }));
   server.get("/api/sites", (request) =>
     resolveSiteInfos(

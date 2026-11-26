@@ -30,3 +30,5 @@ Demo 正在运行时，不重复启动占用 3000 的服务。使用 `ss -ltnp '
 历史中断草稿保存在本地 `wip/domain-routing` 分支，仅供追溯；正确的多域名/不同路径实现已在 main 完成，不需要合并该草稿。
 
 本轮已增加 bindings、Git Release 列表/详情/附件、NPM Registry 唯一 ID 与包内文件下载，以及两端 SDK。最终 163 个单元测试和 13 个集成测试通过，核心行覆盖率 98.79%。配置和 API 见 [资源 SDK](resource-sdk.md)，任务验收见 [任务台账](tasks/README.md)。已确认交接并移除三个子 Agent，仅保留主会话。
+
+主题版本选择器扩展已完成：支持精确版本、dist-tag 和 semver 范围；自动刷新锁定实际版本，失败保留旧发布，SQLite 自动迁移版本锁列。最新验证为 248 个单元测试、17 个集成测试，核心行覆盖率 98.96%，Docker 私服 latest/range 与原有功能回归通过。对应子 Agent 已移除。

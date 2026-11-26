@@ -84,7 +84,7 @@ npm publish --registry https://npm.example.com/
 
 主题 `load` 返回 `{ data, title?, status?, redirect? }`；`data` 必须可 JSON 序列化。视图通过 `{ data, options }` 接收首屏数据。主题依赖的 React 应声明为兼容的 peerDependency，平台安装配套 React 与 React DOM，避免多 React 实例导致 Hook 错误。
 
-平台按精确版本在独立目录安装主题，禁用安装脚本并保留平台生成的 lockfile。每个活跃制品默认由 2 个独立 Node 子进程执行 SSR，每个进程同时处理一个请求，主服务不重新加载自己的模块。主题进程异常退出后，下一次请求会重新启动该制品的渲染进程。公共 npm 和私服均支持，认证通过本地 npmrc 提供。
+主题支持精确版本、NPM dist-tag 和 semver 范围；平台解析并锁定实际版本后，在独立目录安装主题，禁用安装脚本并保留平台生成的 lockfile。每个活跃制品默认由 2 个独立 Node 子进程执行 SSR，每个进程同时处理一个请求，主服务不重新加载自己的模块。主题进程异常退出后，下一次请求会重新启动该制品的渲染进程。公共 npm 和私服均支持，认证通过本地 npmrc 提供。
 
 ## 测试
 
@@ -189,3 +189,9 @@ HTML 根据 Accept-Encoding 使用 gzip，带 Vary 响应头，缓存压缩结�
 全局 `repositories` 的仓库 ID 用于 Release 列表、详情与附件下载；`npmRegistries` 的 Registry ID 用于从公共/私有 NPM 包中读取精确版本的单个文件。主题服务端和客户端 SDK 均可使用，认证保留在主进程。
 
 配置、API 和调用示例见 [全局资源与 SDK](docs/resource-sdk.md)、[域名与路径](docs/domain-mounts.md)。开发任务通过 [Herdr 工作流](docs/agent-workflow.md) 派发、交接和验收。
+
+## 主题版本自动跟踪
+
+`theme.version` 可以写 `latest`、`beta`、`^1.2.0`、`~1.2.3`、`1.2.x` 等。每次刷新检查移动选择器，目标变化后预热并热替换；目标不变不重建，失败保留旧发布。回滚使用历史精确版本，当前版本可通过 `/health` 的 `themeVersions` 字段 查看。
+
+完整语义、私服认证和回滚注意事项见 [主题版本选择器](docs/theme-versions.md)。

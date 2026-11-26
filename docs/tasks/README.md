@@ -12,3 +12,13 @@
 三个子 Agent均已通过 Herdr 完成交接与确认，相关 pane 已移除。最终 API/SDK 示例见 [资源 SDK](../resource-sdk.md)。主 Agent已完成最终镜像、真实资源下载与浏览器复验，163 个单元测试、13 个集成测试通过，核心行覆盖率 98.79%。
 
 实现提交：`100f839b4573cad7e8a611f55f0b810bebe3bc87`（main）。
+
+## 主题版本选择器扩展
+
+| ID                         | 状态     | Herdr Agent  | 验收范围                                                    |
+| -------------------------- | -------- | ------------ | ----------------------------------------------------------- |
+| theme-selectors            | accepted | gdc-selector | NPM selector/package 校验、标准解析、私服查询参数与错误脱敏 |
+| theme-install-selectors    | accepted | gdc-install  | 制品身份与缓存、真实 tag/range 安装、预发布和 rollback      |
+| theme-selector-integration | accepted | gdc-lead     | 配置、移动版本刷新、查询合并、持久锁、迁移、回滚与最终验证  |
+
+最终 248 个单元测试、17 个真实集成测试通过，核心行覆盖率 98.96%，生产镜像私服标签/范围验证通过；两个子 Agent 已确认交接并移除。使用方式见 [主题版本选择器](../theme-versions.md)。

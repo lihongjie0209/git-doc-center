@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
 import { normalizeDomain } from "./domains.js";
+import { isThemeVersionSelector, isThemePackageName } from "./theme-version.js";
 const basePath = z
   .string()
   .regex(/^\/(?:[^?#\\\s]*)$/)
@@ -88,8 +89,18 @@ export const workspaceSchema = z
             .optional(),
           theme: z
             .object({
-              package: z.string().regex(/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/),
-              version: z.string().regex(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/),
+              package: z
+                .string()
+                .regex(/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/)
+                .refine(isThemePackageName, "Invalid theme package name"),
+              version: z
+                .string()
+                .trim()
+                .min(1)
+                .refine(
+                  isThemeVersionSelector,
+                  "Use an npm version, dist-tag, or semver range",
+                ),
               registry: z.string().url().optional(),
             })
             .strict(),

@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, rename, rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { exactThemeVersion, resolveThemeVersion } from "./theme-version.js";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const exec = promisify(execFile);
@@ -15,6 +16,8 @@ const manifestSchema = z.object({
 });
 export interface ThemeArtifact {
   id: string;
+  package?: string;
+  version?: string;
   directory: string;
   serverEntry: string;
   clientEntry?: string;
@@ -31,11 +34,19 @@ export class ThemeManager {
     private root: string,
     private npmUserConfig?: string,
   ) {}
+  async resolveVersion(theme: {
+    package: string;
+    version: string;
+    registry?: string;
+  }): Promise<string> {
+    return resolveThemeVersion(theme, this.npmUserConfig);
+  }
   async install(theme: {
     package: string;
     version: string;
     registry?: string;
   }): Promise<ThemeArtifact> {
+    theme = { ...theme, version: await this.resolveVersion(theme) };
     const id = createHash("sha256")
       .update(
         JSON.stringify({ theme, react: require("react/package.json").version }),
@@ -43,7 +54,7 @@ export class ThemeManager {
       .digest("hex");
     const directory = join(this.root, id);
     try {
-      return await this.load(id, directory);
+      return await this.load(id, directory, theme);
     } catch {
       /* prepare a fresh immutable artifact */
     }
@@ -70,20 +81,14 @@ export class ThemeManager {
         timeout: 120000,
         maxBuffer: 2 * 1024 * 1024,
       });
-      const packageRoot = join(temporary, "node_modules", theme.package);
-      const manifest = manifestSchema.parse(
-        JSON.parse(
-          await readFile(join(packageRoot, "theme.manifest.json"), "utf8"),
-        ),
-      );
-      await readFile(inside(packageRoot, manifest.serverEntry));
-      if (manifest.clientEntry)
-        await readFile(inside(packageRoot, manifest.clientEntry));
-      for (const style of manifest.styles)
-        await readFile(inside(packageRoot, style));
+      const manifest = await this.validate(temporary, theme);
       await writeFile(
         join(temporary, "artifact.json"),
-        JSON.stringify({ package: theme.package, manifest }),
+        JSON.stringify({
+          package: theme.package,
+          version: theme.version,
+          manifest,
+        }),
       );
       try {
         await rename(temporary, directory);
@@ -95,21 +100,53 @@ export class ThemeManager {
           )
         )
           throw error;
-        return await this.load(id, directory);
+        return await this.load(id, directory, theme);
       }
-      return this.load(id, directory);
+      return this.load(id, directory, theme);
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
   }
-  private async load(id: string, directory: string): Promise<ThemeArtifact> {
+  private async validate(
+    directory: string,
+    theme: { package: string; version: string },
+  ) {
+    const root = inside(directory, `node_modules/${theme.package}`);
+    const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+    if (
+      pkg.name !== theme.package ||
+      typeof pkg.version !== "string" ||
+      exactThemeVersion(pkg.version) !== theme.version
+    )
+      throw new Error("Installed theme package identity mismatch");
+    const manifest = manifestSchema.parse(
+      JSON.parse(await readFile(join(root, "theme.manifest.json"), "utf8")),
+    );
+    await readFile(inside(root, manifest.serverEntry));
+    if (manifest.clientEntry)
+      await readFile(inside(root, manifest.clientEntry));
+    for (const style of manifest.styles) await readFile(inside(root, style));
+    return manifest;
+  }
+  private async load(
+    id: string,
+    directory: string,
+    theme: { package: string; version: string },
+  ): Promise<ThemeArtifact> {
     const record = JSON.parse(
       await readFile(join(directory, "artifact.json"), "utf8"),
     );
-    const root = join(directory, "node_modules", record.package);
-    const manifest = manifestSchema.parse(record.manifest);
+    if (
+      record.package !== theme.package ||
+      (record.version !== undefined && record.version !== theme.version)
+    )
+      throw new Error("Cached theme identity mismatch");
+    const manifest = await this.validate(directory, theme);
+    const root = inside(directory, `node_modules/${theme.package}`);
     return {
       id,
+      package: theme.package,
+      version: theme.version,
       directory: root,
       serverEntry: inside(root, manifest.serverEntry),
       clientEntry: manifest.clientEntry,

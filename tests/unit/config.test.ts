@@ -129,3 +129,69 @@ it("validates binding pairs and stable registry identifiers without accepting em
     parse({}, { "bad/id": { url: "https://registry.npmjs.org" } }),
   ).toThrow();
 });
+it("accepts npm tags and semver ranges only for theme selectors", () => {
+  const theme = { package: "@company/theme" };
+  for (const version of [
+    "latest",
+    "next",
+    "beta",
+    "custom-channel",
+    "^1.2.0",
+    "~1.2.3",
+    ">=1 <2",
+    "1.2.x",
+    "*",
+    "1",
+    "1.2",
+    "1.2.3 || ^2",
+    "1.2.3-beta.1",
+    "^1.2.3-beta.1",
+    "  latest  ",
+  ]) {
+    const config = parseWorkspace(
+      JSON.stringify({
+        repositories: {},
+        sites: { docs: { title: "Docs", theme: { ...theme, version } } },
+      }),
+    );
+    expect(config.sites.docs.theme.version).toBe(version.trim());
+  }
+  for (const version of [
+    "",
+    "  ",
+    "file:../theme",
+    "git+https://example.com/theme.git",
+    "https://example.com/theme.tgz",
+    "npm:other@latest",
+    "workspace:*",
+  ]) {
+    expect(() =>
+      parseWorkspace(
+        JSON.stringify({
+          repositories: {},
+          sites: { docs: { title: "Docs", theme: { ...theme, version } } },
+        }),
+      ),
+    ).toThrow();
+  }
+  for (const name of [
+    "--evil",
+    "_evil",
+    "../theme",
+    "https://example.com/theme.tgz",
+  ]) {
+    expect(() =>
+      parseWorkspace(
+        JSON.stringify({
+          repositories: {},
+          sites: {
+            docs: {
+              title: "Docs",
+              theme: { package: name, version: "latest" },
+            },
+          },
+        }),
+      ),
+    ).toThrow();
+  }
+});

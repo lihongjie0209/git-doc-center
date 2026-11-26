@@ -2,14 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-const { install, render, close } = vi.hoisted(() => ({
+const { install, render, close, resolveVersion } = vi.hoisted(() => ({
   install: vi.fn(),
+  resolveVersion: vi.fn(async (theme: { version: string }) => theme.version),
   render: vi.fn(),
   close: vi.fn(),
 }));
 vi.mock("../../packages/core/src/themes.js", () => ({
   ThemeManager: class {
     install = install;
+    resolveVersion = resolveVersion;
   },
 }));
 vi.mock("../../packages/core/src/runtime.js", () => ({
@@ -40,6 +42,9 @@ describe("atomic releases", () => {
       .mockResolvedValue({ id: "theme", serverEntry: "/unused" });
     render.mockReset().mockResolvedValue({ status: 200, html: "" });
     close.mockReset();
+    resolveVersion
+      .mockReset()
+      .mockImplementation(async (theme: { version: string }) => theme.version);
   });
   afterEach(async () => {
     for (const platform of platforms.splice(0)) await platform.close();
@@ -182,6 +187,132 @@ it("validates NPM credentials and prewarms every declared domain mount", async (
     expect(p.current?.resources.npm.list()).toEqual([
       { id: "public", url: "https://registry.npmjs.org" },
     ]);
+  } finally {
+    await p.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+it("refreshes moving selectors independently of config/refs and rolls back exact versions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "platform-selectors-"));
+  const config = workspaceSchema.parse({
+    repositories: {},
+    sites: { docs: { ...site, theme: { ...site.theme, version: "latest" } } },
+  });
+  const p = new Platform(bootstrapSchema.parse({ defaults: config }), root);
+  resolveVersion.mockReset().mockResolvedValue("1.0.0");
+  install
+    .mockReset()
+    .mockResolvedValue({ id: "theme", serverEntry: "/unused" });
+  render.mockReset().mockResolvedValue({ html: "", status: 200 });
+  try {
+    await p.start();
+    const first = p.current;
+    expect(first?.themeVersions).toEqual({ docs: "1.0.0" });
+    expect(first?.config.sites.docs.theme.version).toBe("latest");
+    install.mockClear();
+    expect(await p.refresh()).toBe(true);
+    expect(p.current).toBe(first);
+    expect(install).not.toHaveBeenCalled();
+    resolveVersion.mockResolvedValue("1.1.0");
+    expect(await p.refresh()).toBe(true);
+    expect(p.current?.id).not.toBe(first?.id);
+    expect(install).toHaveBeenLastCalledWith({
+      ...config.sites.docs.theme,
+      version: "1.1.0",
+    });
+    expect(p.releases()[0].themeVersions).toEqual({ docs: "1.1.0" });
+    resolveVersion.mockClear().mockResolvedValue("2.0.0");
+    await p.rollback();
+    expect(resolveVersion).not.toHaveBeenCalled();
+    expect(p.current?.themeVersions.docs).toBe("1.0.0");
+    expect(p.current?.config.sites.docs.theme.version).toBe("latest");
+    expect(await p.refresh()).toBe(true);
+    expect(p.current?.themeVersions.docs).toBe("2.0.0");
+    const good = p.current;
+    resolveVersion.mockRejectedValueOnce(new Error("Registry unavailable"));
+    expect(await p.refresh()).toBe(false);
+    expect(p.current).toBe(good);
+    expect(p.lastError).toContain("Registry unavailable");
+    resolveVersion.mockResolvedValue("3.0.0");
+    render.mockResolvedValueOnce({ html: "", status: 500 });
+    expect(await p.refresh()).toBe(false);
+    expect(p.current).toBe(good);
+    const saved = JSON.parse(
+      await import("node:fs/promises").then((fs) =>
+        fs.readFile(join(root, "last-good.json"), "utf8"),
+      ),
+    );
+    expect(saved.themeVersions).toEqual({ docs: "2.0.0" });
+    expect(saved.config.sites.docs.theme.version).toBe("latest");
+    const history = (p as any).history;
+    history[history.length - 1].themeVersions = {};
+    await expect(p.rollback()).rejects.toThrow("Missing pinned theme version");
+    expect(p.current).toBe(good);
+  } finally {
+    await p.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+it("resolves shared selectors once per refresh and preserves per-site locks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "platform-shared-selector-"));
+  const config = workspaceSchema.parse({
+    repositories: {},
+    sites: {
+      a: { ...site, theme: { ...site.theme, version: "^1.0.0" } },
+      b: {
+        ...site,
+        basePath: "/b",
+        theme: { ...site.theme, version: "^1.0.0" },
+      },
+    },
+  });
+  const p = new Platform(bootstrapSchema.parse({ defaults: config }), root);
+  resolveVersion.mockReset().mockResolvedValue("1.2.3");
+  install
+    .mockReset()
+    .mockResolvedValue({ id: "theme", serverEntry: "/unused" });
+  render.mockReset().mockResolvedValue({ html: "", status: 200 });
+  try {
+    await p.start();
+    expect(resolveVersion).toHaveBeenCalledTimes(1);
+    expect(p.current?.themeVersions).toEqual({ a: "1.2.3", b: "1.2.3" });
+  } finally {
+    await p.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+it("coalesces overlapping refresh triggers while a moving selector is resolving", async () => {
+  const root = await mkdtemp(join(tmpdir(), "platform-selector-coalesce-"));
+  const config = workspaceSchema.parse({
+    repositories: {},
+    sites: { docs: { ...site, theme: { ...site.theme, version: "latest" } } },
+  });
+  const p = new Platform(bootstrapSchema.parse({ defaults: config }), root);
+  resolveVersion.mockReset().mockResolvedValue("1.0.0");
+  install
+    .mockReset()
+    .mockResolvedValue({ id: "theme", serverEntry: "/unused" });
+  render.mockReset().mockResolvedValue({ html: "", status: 200 });
+  try {
+    await p.start();
+    resolveVersion.mockClear();
+    let finish!: (version: string) => void;
+    resolveVersion.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const first = p.refresh(),
+      second = p.refresh();
+    expect(first).toBe(second);
+    await vi.waitFor(() => expect(resolveVersion).toHaveBeenCalledTimes(1));
+    finish("1.1.0");
+    expect(await first).toBe(true);
+    expect(p.current?.themeVersions.docs).toBe("1.1.0");
+    resolveVersion.mockResolvedValue("1.1.0");
+    expect(await p.refresh()).toBe(true);
+    expect(resolveVersion).toHaveBeenCalledTimes(2);
   } finally {
     await p.close();
     await rm(root, { recursive: true, force: true });
