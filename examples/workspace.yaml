@@ -1,0 +1,20 @@
+repositories:
+  product:
+    url: https://github.com/company/product-docs.git
+    provider: github
+    defaultRef: main
+    credentialRef: company-git
+  shared:
+    url: https://git.example.com/company/shared-docs.git
+    provider: gitlab
+    defaultRef: main
+
+sites:
+  portal:
+    title: 文档中心
+    basePath: /
+    theme:
+      package: "@company/portal-theme"
+      version: 1.0.0
+      registry: https://npm.example.com/
+    options: {}

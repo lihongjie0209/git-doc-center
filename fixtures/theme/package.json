@@ -1,0 +1,13 @@
+{
+  "name": "@docs-test/portal-theme",
+  "version": "1.0.0",
+  "type": "module",
+  "files": [
+    "server",
+    "client",
+    "theme.manifest.json"
+  ],
+  "peerDependencies": {
+    "react": "^19.2.0"
+  }
+}

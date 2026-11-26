@@ -1,0 +1,26 @@
+# 本地文件：不要将实际凭证提交到 Git。
+credentials: {}
+# credentials:
+#   company-git:
+#     username: git-reader
+#     password: your-token
+# npmUserConfig: /run/secrets/npmrc
+# webhookToken: replace-with-a-long-random-token
+syncIntervalMs: 60000
+# 每个主题制品的 SSR 进程池；内存受限时 workers 可设为 1。
+rendering:
+  workers: 2
+  maxQueued: 32
+  timeoutMs: 10000
+
+defaults:
+  repositories: {}
+  sites: {}
+
+# 可选：远程文件是完整 Workspace 配置，不与 defaults 按字段合并。
+# remote:
+#   url: https://git.example.com/company/docs-config.git
+#   ref: main
+#   path: workspace.yaml
+#   credentialRef: company-git
+#   intervalMs: 60000

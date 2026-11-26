@@ -1,0 +1,17 @@
+{
+  "name": "@docs-test/openapi-react-theme",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "server",
+    "client",
+    "theme.manifest.json"
+  ],
+  "peerDependencies": {
+    "react": "^19.2.0"
+  },
+  "dependencies": {
+    "yaml": "^2.8.0",
+    "markdown-it": "^14.1.0"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "@git-doc-center/theme-tools",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "docs-theme": "./src/cli.ts"
+  }
+}

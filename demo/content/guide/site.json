@@ -1,0 +1,61 @@
+{
+  "title": "使用指南",
+  "description": "从第一份文档，到团队知识中心",
+  "groups": [
+    {
+      "text": "开始使用",
+      "items": [
+        {
+          "text": "项目介绍",
+          "path": "docs/introduction.md",
+          "route": "/guide/introduction"
+        },
+        {
+          "text": "快速开始",
+          "path": "docs/getting-started.md",
+          "route": "/guide/getting-started"
+        },
+        {
+          "text": "核心概念",
+          "path": "docs/concepts.md",
+          "route": "/guide/concepts"
+        }
+      ]
+    },
+    {
+      "text": "配置与部署",
+      "items": [
+        {
+          "text": "站点配置",
+          "path": "docs/configuration.md",
+          "route": "/guide/configuration"
+        },
+        {
+          "text": "多仓库管理",
+          "path": "docs/repositories.md",
+          "route": "/guide/repositories"
+        },
+        {
+          "text": "架构设计",
+          "path": "docs/architecture.md",
+          "route": "/guide/architecture"
+        }
+      ]
+    },
+    {
+      "text": "定制与扩展",
+      "items": [
+        {
+          "text": "主题开发",
+          "path": "docs/theme-development.md",
+          "route": "/guide/theme-development"
+        },
+        {
+          "text": "参与文档共建",
+          "path": "docs/contributing.md",
+          "route": "/guide/contributing"
+        }
+      ]
+    }
+  ]
+}

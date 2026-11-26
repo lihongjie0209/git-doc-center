@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+.data
+package-lock.json
+fixtures/theme/client
+fixtures/theme/server
+fixtures/theme/theme.manifest.json
+packages/*/dist
+
+themes/*/client
+themes/*/server
+themes/*/theme.manifest.json
+demo/screenshots

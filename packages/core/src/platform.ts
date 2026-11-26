@@ -1,0 +1,256 @@
+import { createHash } from "node:crypto";
+import { mkdir, writeFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  parseWorkspace,
+  type BootstrapConfig,
+  type WorkspaceConfig,
+} from "./config.js";
+import { StateStore } from "./state.js";
+import { Repository, RepositoryRegistry } from "./git.js";
+import { ThemeManager, type ThemeArtifact } from "./themes.js";
+import { RenderPool } from "./render-pool.js";
+export interface Release {
+  id: string;
+  config: WorkspaceConfig;
+  repositories: RepositoryRegistry;
+  themes: Map<string, ThemeArtifact>;
+  runtimes: Map<string, RenderPool>;
+  leases: number;
+  retired: boolean;
+}
+export class Platform {
+  current?: Release;
+  readonly artifacts = new Map<string, ThemeArtifact>();
+  readonly repositoryArchives = new Map<string, Repository>();
+  lastError?: string;
+  private queue = Promise.resolve();
+  private timer?: NodeJS.Timeout;
+  private manager: ThemeManager;
+  private state?: StateStore;
+  private closed = false;
+  private history: Array<{
+    config: WorkspaceConfig;
+    refs: Record<string, Record<string, string>>;
+  }> = [];
+  constructor(
+    readonly bootstrap: BootstrapConfig,
+    readonly root: string,
+  ) {
+    this.manager = new ThemeManager(
+      join(root, "themes"),
+      bootstrap.npmUserConfig,
+    );
+  }
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(task);
+    this.queue = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+  async start() {
+    await mkdir(this.root, { recursive: true });
+    this.state = new StateStore(join(this.root, "state.sqlite"));
+    await this.apply(this.bootstrap.defaults);
+    if (this.bootstrap.remote) {
+      await this.refresh();
+    }
+    this.timer = setInterval(() => {
+      void this.refresh();
+    }, this.bootstrap.remote?.intervalMs ?? this.bootstrap.syncIntervalMs);
+    this.timer.unref();
+  }
+  apply(config: WorkspaceConfig) {
+    return this.enqueue(() => this.prepare(config));
+  }
+  releases() {
+    return this.state?.list() ?? [];
+  }
+  private async prepare(
+    config: WorkspaceConfig,
+    pinnedRefs?: Record<string, Record<string, string>>,
+    remember = true,
+  ) {
+    if (this.closed) throw new Error("Platform closed");
+    const themes = new Map<string, ThemeArtifact>();
+    const runtimes = new Map<string, RenderPool>();
+    try {
+      const entries = new Map<string, Repository>();
+      for (const [id, settings] of Object.entries(config.repositories)) {
+        if (
+          settings.credentialRef &&
+          !this.bootstrap.credentials[settings.credentialRef]
+        )
+          throw new Error(`Missing credential: ${settings.credentialRef}`);
+        const repo = new Repository(
+          id,
+          settings,
+          join(this.root, "git"),
+          this.bootstrap.credentials[settings.credentialRef ?? ""],
+        );
+        if (pinnedRefs) repo.frozenRefs = pinnedRefs[id];
+        else {
+          await repo.sync();
+          await repo.freezeRefs();
+        }
+        await repo.snapshot();
+        entries.set(id, repo);
+      }
+      const repositories = new RepositoryRegistry(entries);
+      const id = createHash("sha256")
+        .update(
+          JSON.stringify({
+            config,
+            refs: [...entries.values()].map((repo) => repo.frozenRefs),
+          }),
+        )
+        .digest("hex");
+      if (this.current?.id === id) {
+        this.lastError = undefined;
+        return this.current;
+      }
+      for (const [id, site] of Object.entries(config.sites)) {
+        const artifact = await this.manager.install(site.theme);
+        themes.set(id, artifact);
+        if (!runtimes.has(artifact.id))
+          runtimes.set(
+            artifact.id,
+            new RenderPool(
+              artifact,
+              this.bootstrap.rendering?.workers,
+              this.bootstrap.rendering?.maxQueued,
+              this.bootstrap.rendering?.timeoutMs,
+            ),
+          );
+        await runtimes
+          .get(artifact.id)!
+          .warm(id, config, repositories, "/", site.basePath, artifact);
+      }
+      const release: Release = {
+        id,
+        config,
+        repositories,
+        themes,
+        runtimes,
+        leases: 0,
+        retired: false,
+      };
+      await mkdir(this.root, { recursive: true });
+      await writeFile(
+        join(this.root, "last-good.json.tmp"),
+        JSON.stringify({
+          id,
+          config,
+          refs: Object.fromEntries(
+            [...entries].map(([key, repo]) => [key, repo.frozenRefs]),
+          ),
+        }),
+      );
+      await rename(
+        join(this.root, "last-good.json.tmp"),
+        join(this.root, "last-good.json"),
+      );
+      this.state?.record(id, config);
+      const old = this.current;
+      if (old && remember) {
+        this.history.push({
+          config: old.config,
+          refs: Object.fromEntries(
+            [...old.repositories.entries].map(([key, repo]) => [
+              key,
+              repo.frozenRefs!,
+            ]),
+          ),
+        });
+        if (this.history.length > 20) this.history.shift();
+      }
+      for (const repo of entries.values())
+        this.repositoryArchives.set(repo.sourceKey, repo);
+      for (const artifact of themes.values())
+        this.artifacts.set(artifact.id, artifact);
+      this.current = release;
+      this.lastError = undefined;
+      if (old) {
+        old.retired = true;
+        this.collect(old);
+      }
+      return release;
+    } catch (error) {
+      for (const runtime of runtimes.values()) runtime.close();
+      throw error;
+    }
+  }
+  async refresh(): Promise<boolean> {
+    return this.enqueue(async () => {
+      try {
+        let config = this.current!.config;
+        const remote = this.bootstrap.remote;
+        if (remote) {
+          if (
+            remote.credentialRef &&
+            !this.bootstrap.credentials[remote.credentialRef]
+          )
+            throw new Error("Missing remote credential");
+          const repository = new Repository(
+            "config",
+            { url: remote.url, defaultRef: remote.ref, provider: "github" },
+            join(this.root, "config-git"),
+            this.bootstrap.credentials[remote.credentialRef ?? ""],
+          );
+          await repository.sync();
+          config = parseWorkspace(
+            await (await repository.snapshot()).readText(remote.path),
+          );
+        }
+        await this.prepare(config);
+        return true;
+      } catch (error) {
+        this.lastError =
+          error instanceof Error ? error.message : "Update failed";
+        return false;
+      }
+    });
+  }
+  async rollback() {
+    return this.enqueue(async () => {
+      const previous = this.history.at(-1);
+      if (!previous) throw new Error("No previous release");
+      const result = await this.prepare(previous.config, previous.refs, false);
+      this.history.pop();
+      return result;
+    });
+  }
+  acquire() {
+    const release = this.current;
+    if (!release) throw new Error("Platform not started");
+    release.leases++;
+    let returned = false;
+    return {
+      release,
+      dispose: () => {
+        if (!returned) {
+          returned = true;
+          release.leases--;
+          this.collect(release);
+        }
+      },
+    };
+  }
+  private collect(release: Release) {
+    if (release.retired && release.leases === 0)
+      for (const runtime of release.runtimes.values()) runtime.close();
+  }
+  async close() {
+    if (this.closed) return;
+    clearInterval(this.timer);
+    await this.queue;
+    this.closed = true;
+    this.state?.close();
+    if (this.current) {
+      this.current.retired = true;
+      this.collect(this.current);
+    }
+  }
+}

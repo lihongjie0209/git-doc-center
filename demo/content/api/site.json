@@ -1,0 +1,27 @@
+{
+  "title": "开发者参考",
+  "description": "稳定的接口，自由的内容组织",
+  "groups": [
+    {
+      "text": "API 参考",
+      "items": [
+        {
+          "text": "SDK 概览",
+          "path": "docs/overview.md",
+          "route": "/api/overview"
+        },
+        {
+          "text": "仓库与版本",
+          "path": "docs/repository.md",
+          "route": "/api/repository"
+        },
+        {
+          "text": "内容读取",
+          "path": "docs/content.md",
+          "route": "/api/content"
+        },
+        { "text": "全文检索", "path": "docs/search.md", "route": "/api/search" }
+      ]
+    }
+  ]
+}

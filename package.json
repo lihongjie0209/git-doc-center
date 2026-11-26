@@ -1,0 +1,57 @@
+{
+  "name": "git-doc-center",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && npm run build --workspace @git-doc-center/theme-sdk",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit --coverage",
+    "test:integration": "npm run build && vitest run tests/integration",
+    "test:all": "npm test && npm run test:integration",
+    "start": "tsx apps/server/main.ts",
+    "infra:up": "docker compose -f infra/compose.yaml up -d --wait",
+    "infra:down": "docker compose -f infra/compose.yaml down -v",
+    "start:prod": "node dist/apps/server/main.js",
+    "theme:build": "tsx packages/theme-tools/src/cli.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "demo:setup": "npm run infra:up && tsx scripts/demo.ts",
+    "demo:serve": "BOOTSTRAP_CONFIG=.data/demo/bootstrap.json DATA_DIR=.data/demo/runtime tsx apps/server/main.ts",
+    "demo": "npm run demo:setup && npm run demo:serve",
+    "demo:test": "tsx scripts/test-demo.ts",
+    "demo:test:openapi": "tsx scripts/test-openapi-demo.ts",
+    "docker:build": "node scripts/docker-build.mjs",
+    "docker:verify": "node scripts/docker-verify.mjs",
+    "docker:test:demo": "node scripts/docker-verify.mjs --demo",
+    "benchmark": "node scripts/benchmark-performance.mjs",
+    "benchmark:k6": "node scripts/k6.mjs"
+  },
+  "dependencies": {
+    "fastify": "^5.6.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "yaml": "^2.8.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "highlight.js": "^11.12.0",
+    "markdown-it": "^15.0.3",
+    "prettier": "^3.10.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
