@@ -6,6 +6,8 @@ import { createServer as createNetServer } from "node:net";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createServerSDK } from "../../packages/core/src/server-sdk.js";
+import { createClient } from "../../packages/theme-sdk/src/client.js";
 import { chromium, type Browser } from "@playwright/test";
 import {
   Platform,
@@ -29,6 +31,7 @@ describe("Gitea + Verdaccio end-to-end", () => {
     themeName: string,
     platform: Platform,
     browser: Browser;
+  let npmToken: string;
   let server: ReturnType<typeof createServer>, address: string;
   const sources: string[] = [];
   const repos: Record<string, string> = {};
@@ -139,6 +142,7 @@ describe("Gitea + Verdaccio end-to-end", () => {
     );
     expect(response.ok).toBe(true);
     const { token } = (await response.json()) as { token: string };
+    npmToken = token;
     npmrc = join(root, ".npmrc");
     await writeFile(
       npmrc,
@@ -179,7 +183,7 @@ describe("Gitea + Verdaccio end-to-end", () => {
     platform = new Platform(
       bootstrapSchema.parse({
         defaults,
-        credentials: { config: credential },
+        credentials: { config: credential, releases: credential, npm: token },
         npmUserConfig: npmrc,
         remote: { url: remote, credentialRef: "config", intervalMs: 3600000 },
       }),
@@ -189,7 +193,13 @@ describe("Gitea + Verdaccio end-to-end", () => {
     expect(platform.lastError).toBeUndefined();
     server = createServer(platform);
     address = await server.listen({ host: "127.0.0.1", port: 0 });
-    browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+    browser = await chromium.launch({
+      headless: true,
+      args: [
+        "--no-sandbox",
+        "--host-resolver-rules=MAP docs-a.test 127.0.0.1,MAP docs-b.test 127.0.0.1",
+      ],
+    });
   }, 240000);
   afterAll(async () => {
     await browser?.close();
@@ -332,6 +342,172 @@ describe("Gitea + Verdaccio end-to-end", () => {
         await platform.current!.repositories.get("first").snapshot()
       ).readText("README.md"),
     ).toBe("# Hello");
+  });
+  it("mounts one actual npm theme at two host-specific paths with isolated HTML and working browser assets", async () => {
+    const original = platform.current!.config;
+    const config = structuredClone(original);
+    config.sites.portal.bindings = [
+      { domain: "docs-a.test", basePath: "/" },
+      { domain: "docs-b.test", basePath: "/help/docs" },
+    ];
+    const page = await browser.newPage();
+    try {
+      await platform.apply(config);
+      const port = new URL(address).port;
+      for (const [host, path] of [
+        ["docs-a.test", "/"],
+        ["docs-b.test", "/help/docs"],
+      ]) {
+        const url = `http://${host}:${port}${path}`;
+        const response = await page.goto(url);
+        expect(response?.status()).toBe(200);
+        expect(await page.locator("#site-home").getAttribute("href")).toBe(
+          path,
+        );
+        expect(await page.locator("#mount-info").textContent()).toBe(
+          `${host}:${path}`,
+        );
+        await page.click("#counter");
+        await expect
+          .poll(() => page.locator("#counter").textContent())
+          .toBe("Clicks: 1");
+        await page.selectOption("#version", "v1.0.0");
+        await expect
+          .poll(() => page.locator("#preview").textContent())
+          .toBe("# Hello");
+        await page.click("#site-home");
+        expect(new URL(page.url()).pathname).toBe(path);
+      }
+      expect(
+        (
+          await server.inject({
+            url: "/help/docs",
+            headers: { host: "docs-b.test" },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (await server.inject({ url: "/", headers: { host: "unknown.test" } }))
+          .statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await server.inject({
+            url: "/help/docstuff",
+            headers: { host: "docs-b.test" },
+          })
+        ).statusCode,
+      ).toBe(404);
+      const sites = (
+        await server.inject({
+          url: "/api/sites",
+          headers: { host: "docs-b.test" },
+        })
+      ).json() as any[];
+      expect(sites.find((site) => site.id === "portal").basePath).toBe(
+        "/help/docs",
+      );
+      expect(sites.find((site) => site.id === "portal").bindings).toHaveLength(
+        2,
+      );
+    } finally {
+      await page.close();
+      await platform.apply(original);
+    }
+  });
+  it("serves real Git release attachments and private NPM files through HTTP, both SDKs, and SSR worker RPC", async () => {
+    const original = platform.current!.config;
+    const config = structuredClone(original);
+    const response = await fetch(
+      `${gitea}/api/v1/repos/${username}/first/releases`,
+      {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tag_name: "v1.0.0",
+          name: "SDK release",
+          body: "Release body",
+          draft: false,
+          prerelease: false,
+        }),
+      },
+    );
+    expect(response.status).toBe(201);
+    const release = (await response.json()) as any;
+    const attachment = Buffer.from([0, 255, 1, 13, 10]);
+    const form = new FormData();
+    form.set("attachment", new Blob([attachment]), "attachment.bin");
+    const uploaded = await fetch(
+      `${gitea}/api/v1/repos/${username}/first/releases/${release.id}/assets`,
+      { method: "POST", headers: { Authorization: auth }, body: form },
+    );
+    expect(uploaded.status).toBe(201);
+    const asset = (await uploaded.json()) as any;
+    config.repositories.first.credentialRef = "releases";
+    config.npmRegistries = { private: { url: registry, credentialRef: "npm" } };
+    config.sites.portal.options.resourceDemo = {
+      repositoryId: "first",
+      tag: "v1.0.0",
+      registryId: "private",
+      packageName: themeName,
+    };
+    const page = await browser.newPage();
+    try {
+      await platform.apply(config);
+      const html = await (await fetch(address)).text();
+      expect(html).toContain("SDK release");
+      expect(html).toContain(themeName);
+      expect(html).not.toContain(npmToken);
+      const client = createClient(address),
+        repo = client.repositories.get("first");
+      expect((await repo.releases.list()).items[0].tagName).toBe("v1.0.0");
+      expect((await repo.releases.get("v1.0.0")).body).toBe("Release body");
+      expect(
+        Buffer.from(await repo.releases.readAsset("v1.0.0", String(asset.id))),
+      ).toEqual(attachment);
+      const download = await fetch(
+        repo.releases.assetUrl("v1.0.0", String(asset.id)),
+      );
+      expect(download.headers.get("content-disposition")).toContain(
+        "attachment;",
+      );
+      expect(
+        JSON.parse(
+          await client.npm
+            .get("private")
+            .readText(themeName, "1.0.0", "package.json"),
+        ).name,
+      ).toBe(themeName);
+      expect(await client.npm.list()).toEqual([
+        { id: "private", url: registry },
+      ]);
+      const serverSdk = createServerSDK(platform);
+      expect(
+        (await serverSdk.repositories.get("first").releases.list()).items,
+      ).toHaveLength(1);
+      expect(
+        Buffer.from(
+          await serverSdk.repositories
+            .get("first")
+            .releases.readAsset("v1.0.0", String(asset.id)),
+        ),
+      ).toEqual(attachment);
+      expect(
+        JSON.parse(
+          await serverSdk.npm
+            .get("private")
+            .readText(themeName, "1.0.0", "package.json"),
+        ).name,
+      ).toBe(themeName);
+      await page.goto(address);
+      await page.click("#load-resources");
+      await expect
+        .poll(() => page.locator("#client-resources").textContent())
+        .toBe(`SDK release:${themeName}`);
+    } finally {
+      await page.close();
+      await platform.apply(original);
+    }
   });
 });
 

@@ -9,10 +9,22 @@ repositories:
     provider: gitlab
     defaultRef: main
 
+# 全局 NPM 文件仓库；实际认证放在本地 bootstrap 的 credentials 中。
+npmRegistries:
+  company-files:
+    url: https://npm.example.com/
+    credentialRef: company-npm
+
 sites:
   portal:
     title: 文档中心
     basePath: /
+    # 配置 bindings 后仅使用这些域名与路径；不配置则保留旧默认路由。
+    # bindings:
+    #   - domain: docs.a.com
+    #     basePath: /
+    #   - domain: www.b.cn
+    #     basePath: /help/docs
     theme:
       package: "@company/portal-theme"
       version: 1.0.0

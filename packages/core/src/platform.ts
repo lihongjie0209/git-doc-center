@@ -10,12 +10,14 @@ import { StateStore } from "./state.js";
 import { Repository, RepositoryRegistry } from "./git.js";
 import { ThemeManager, type ThemeArtifact } from "./themes.js";
 import { RenderPool } from "./render-pool.js";
+import { createResourceServices } from "./resource-services.js";
 export interface Release {
   id: string;
   config: WorkspaceConfig;
   repositories: RepositoryRegistry;
   themes: Map<string, ThemeArtifact>;
   runtimes: Map<string, RenderPool>;
+  resources: ReturnType<typeof createResourceServices>;
   leases: number;
   retired: boolean;
 }
@@ -77,6 +79,13 @@ export class Platform {
     const themes = new Map<string, ThemeArtifact>();
     const runtimes = new Map<string, RenderPool>();
     try {
+      for (const settings of Object.values(config.npmRegistries ?? {})) {
+        if (
+          settings.credentialRef &&
+          !this.bootstrap.credentials[settings.credentialRef]
+        )
+          throw new Error(`Missing credential: ${settings.credentialRef}`);
+      }
       const entries = new Map<string, Repository>();
       for (const [id, settings] of Object.entries(config.repositories)) {
         if (
@@ -111,6 +120,11 @@ export class Platform {
         this.lastError = undefined;
         return this.current;
       }
+      const resources = createResourceServices(
+        config,
+        this.bootstrap.credentials,
+        this.root,
+      );
       for (const [id, site] of Object.entries(config.sites)) {
         const artifact = await this.manager.install(site.theme);
         themes.set(id, artifact);
@@ -122,11 +136,19 @@ export class Platform {
               this.bootstrap.rendering?.workers,
               this.bootstrap.rendering?.maxQueued,
               this.bootstrap.rendering?.timeoutMs,
+              resources.call,
             ),
           );
-        await runtimes
-          .get(artifact.id)!
-          .warm(id, config, repositories, "/", site.basePath, artifact);
+        for (const binding of site.bindings ?? [
+          { domain: "localhost", basePath: site.basePath },
+        ]) {
+          await runtimes
+            .get(artifact.id)!
+            .warm(id, config, repositories, "/", binding.basePath, artifact, {
+              hostname: binding.domain,
+              basePath: binding.basePath,
+            });
+        }
       }
       const release: Release = {
         id,
@@ -134,6 +156,7 @@ export class Platform {
         repositories,
         themes,
         runtimes,
+        resources,
         leases: 0,
         retired: false,
       };

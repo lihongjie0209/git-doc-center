@@ -243,8 +243,64 @@ await exec(
 console.log(
   `Imported ${upstream.operations} operations and ${upstream.schemas} schemas from GitHub (${upstream.bytes} bytes)`,
 );
+// Seed an actual release attachment for the resource API demo.
+const releaseApi = `${gitea}/api/v1/repos/${account.username}/guide/releases`;
+let releaseResponse = await fetch(`${releaseApi}/tags/v1.0.0`, {
+  headers: { Authorization: basic },
+});
+if (releaseResponse.status === 404)
+  releaseResponse = await fetch(releaseApi, {
+    method: "POST",
+    headers: { Authorization: basic, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tag_name: "v1.0.0",
+      name: "Documentation v1.0.0",
+      body: "Demo documentation release and downloadable attachment",
+      draft: false,
+      prerelease: false,
+    }),
+  });
+if (!releaseResponse.ok)
+  throw new Error(`Demo release setup failed: ${releaseResponse.status}`);
+const demoRelease = (await releaseResponse.json()) as {
+  id: number;
+  assets?: Array<{ id: number; name: string }>;
+};
+let demoAsset = demoRelease.assets?.find(
+  (asset) => asset.name === "getting-started.md",
+);
+if (!demoAsset) {
+  const form = new FormData();
+  form.set(
+    "attachment",
+    new Blob([await readFile("demo/content/guide/docs/getting-started.md")]),
+    "getting-started.md",
+  );
+  const uploaded = await fetch(`${releaseApi}/${demoRelease.id}/assets`, {
+    method: "POST",
+    headers: { Authorization: basic },
+    body: form,
+  });
+  if (!uploaded.ok)
+    throw new Error(`Demo release attachment failed: ${uploaded.status}`);
+  demoAsset = (await uploaded.json()) as { id: number; name: string };
+}
+await writeFile(
+  join(root, "resource-links.json"),
+  JSON.stringify(
+    {
+      releases: "/api/repositories/guide/releases",
+      release: "/api/repositories/guide/releases/v1.0.0",
+      attachment: `/api/repositories/guide/releases/v1.0.0/assets/${demoAsset.id}`,
+      npmFile: `/api/npm/demo/files/${encodeURIComponent(pkg.name)}/${version}/package.json`,
+    },
+    null,
+    2,
+  ),
+);
 const workspace = {
   repositories,
+  npmRegistries: { demo: { url: registry, credentialRef: "demo-npm" } },
   sites: {
     docs: {
       title: "GitPress 文档中心",
@@ -288,6 +344,7 @@ await writeFile(
       defaults: workspace,
       credentials: {
         "demo-git": { username: account.username, password: account.password },
+        "demo-npm": token,
       },
       npmUserConfig: npmrc,
       remote: {

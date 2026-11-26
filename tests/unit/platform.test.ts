@@ -141,3 +141,49 @@ describe("atomic releases", () => {
     expect(p.lastError).toContain("credential");
   });
 });
+it("validates NPM credentials and prewarms every declared domain mount", async () => {
+  const root = await mkdtemp(join(tmpdir(), "platform-bindings-"));
+  const p = new Platform(
+    bootstrapSchema.parse({ defaults: emptyConfig }),
+    root,
+  );
+  install.mockResolvedValue({ id: "theme", serverEntry: "/unused" });
+  render.mockResolvedValue({ html: "", status: 200 });
+  try {
+    await p.start();
+    await expect(
+      p.apply({
+        ...emptyConfig,
+        npmRegistries: {
+          private: { url: "https://npm.test", credentialRef: "missing" },
+        },
+      }),
+    ).rejects.toThrow("Missing credential");
+    const config = workspaceSchema.parse({
+      repositories: {},
+      npmRegistries: { public: { url: "https://registry.npmjs.org" } },
+      sites: {
+        docs: {
+          ...site,
+          bindings: [
+            { domain: "a.test", basePath: "/" },
+            { domain: "b.test", basePath: "/docs" },
+          ],
+        },
+      },
+    });
+    render.mockClear();
+    await p.apply(config);
+    expect(render).toHaveBeenCalledTimes(4);
+    expect(render.mock.calls.map((call) => call[7])).toContainEqual({
+      hostname: "b.test",
+      basePath: "/docs",
+    });
+    expect(p.current?.resources.npm.list()).toEqual([
+      { id: "public", url: "https://registry.npmjs.org" },
+    ]);
+  } finally {
+    await p.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

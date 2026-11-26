@@ -1,6 +1,41 @@
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import { z } from "zod";
+import { normalizeDomain } from "./domains.js";
+const basePath = z
+  .string()
+  .regex(/^\/(?:[^?#\\\s]*)$/)
+  .refine(
+    (value) => value === "/" || !value.endsWith("/"),
+    "basePath must not end in /",
+  )
+  .refine(
+    (value) =>
+      !value.startsWith("//") &&
+      !value.split("/").some((part) => part === "." || part === ".."),
+    "Invalid basePath",
+  );
+const domain = z.string().transform((value, ctx) => {
+  try {
+    return normalizeDomain(value);
+  } catch {
+    ctx.addIssue({ code: "custom", message: "Invalid domain" });
+    return z.NEVER;
+  }
+});
+const httpUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    const url = new URL(value);
+    return (
+      ["https:", "http:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  }, "Use an HTTP(S) URL without credentials, query, or fragment");
 const repositoryUrl = z
   .string()
   .min(1)
@@ -28,16 +63,29 @@ export const workspaceSchema = z
           defaultRef: z.string().default("main"),
           provider: z.enum(["github", "gitlab", "gitea"]).default("github"),
           webUrl: z.string().url().optional(),
+          apiUrl: httpUrl.optional(),
           credentialRef: z.string().optional(),
         })
         .strict(),
     ),
+    npmRegistries: z
+      .record(
+        id,
+        z
+          .object({ url: httpUrl, credentialRef: z.string().optional() })
+          .strict(),
+      )
+      .optional(),
     sites: z.record(
       id,
       z
         .object({
           title: z.string(),
-          basePath: z.string().regex(/^\//),
+          basePath: basePath.default("/"),
+          bindings: z
+            .array(z.object({ domain, basePath }).strict())
+            .min(1)
+            .optional(),
           theme: z
             .object({
               package: z.string().regex(/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/),
@@ -58,11 +106,17 @@ export const workspaceSchema = z
   .superRefine((config, ctx) => {
     const paths = new Set<string>();
     for (const site of Object.values(config.sites)) {
-      if (site.basePath !== "/" && site.basePath.endsWith("/"))
-        ctx.addIssue({ code: "custom", message: "basePath must not end in /" });
-      if (paths.has(site.basePath))
-        ctx.addIssue({ code: "custom", message: "Duplicate basePath" });
-      paths.add(site.basePath);
+      for (const binding of site.bindings ?? [
+        { domain: "*", basePath: site.basePath },
+      ]) {
+        const key = JSON.stringify([binding.domain, binding.basePath]);
+        if (paths.has(key))
+          ctx.addIssue({
+            code: "custom",
+            message: "Duplicate domain and basePath",
+          });
+        paths.add(key);
+      }
     }
   });
 export type WorkspaceConfig = z.infer<typeof workspaceSchema>;

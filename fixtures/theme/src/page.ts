@@ -5,11 +5,26 @@ export function Page({
 }: {
   data: {
     title: string;
+    basePath?: string;
+    hostname?: string;
+    resources?: any;
     documents: { id: string; text: string; edit?: string }[];
   };
 }) {
   const [count, setCount] = useState(0);
   const [preview, setPreview] = useState("");
+  const [resources, setResources] = useState("");
+  async function loadResources() {
+    const demo = data.resources.demo;
+    const sdk = createClient();
+    const release = await sdk.repositories
+      .get(demo.repositoryId)
+      .releases.get(demo.tag);
+    const file = await sdk.npm
+      .get(demo.registryId)
+      .readText(demo.packageName, "1.0.0", "package.json");
+    setResources(`${release.name}:${JSON.parse(file).name}`);
+  }
   async function selectVersion(value: string) {
     const snapshot = await createClient()
       .repositories.get(data.documents[0].id)
@@ -20,6 +35,30 @@ export function Page({
     "main",
     null,
     h("h1", null, data.title),
+    h("a", { id: "site-home", href: data.basePath }, "Home"),
+    h(
+      "output",
+      { id: "mount-info" },
+      `${data.hostname ?? ""}:${data.basePath ?? ""}`,
+    ),
+    data.resources
+      ? h(
+          "section",
+          null,
+          h("pre", { id: "server-resources" }, JSON.stringify(data.resources)),
+          h(
+            "button",
+            {
+              id: "load-resources",
+              onClick: () => {
+                void loadResources();
+              },
+            },
+            "Load resources",
+          ),
+          h("output", { id: "client-resources" }, resources),
+        )
+      : null,
     h(
       "select",
       {

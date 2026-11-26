@@ -2,6 +2,9 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { Repository, RepositoryRegistry } from "./git.js";
 import type { ThemeDefinition } from "./sdk.js";
+import type { ResourceHandler } from "./resource-file.js";
+import { createThemeSDK } from "./theme-resources.js";
+import { resolveSiteInfos } from "./domains.js";
 
 const escape = (value: string) =>
   value.replace(
@@ -15,6 +18,9 @@ export async function renderPage(
   theme: ThemeDefinition,
   message: any,
   engine = { createElement, renderToString },
+  call: ResourceHandler = async () => {
+    throw new Error("Resource services unavailable");
+  },
 ) {
   const snapshots = new Map<string, Promise<any>>();
   const entries = new Map<string, Repository>();
@@ -30,17 +36,26 @@ export async function renderPage(
     };
     entries.set(entry.id, repo);
   }
-  const site = { id: message.siteId, ...message.config.sites[message.siteId] };
+  const sites = resolveSiteInfos(
+    message.config.sites,
+    message.context?.hostname ?? "",
+    message.context?.basePath === undefined
+      ? undefined
+      : { siteId: message.siteId, basePath: message.context.basePath },
+  );
+  const site = sites.find((item) => item.id === message.siteId)!;
+  const sdk = createThemeSDK(
+    message.config,
+    new RepositoryRegistry(entries),
+    call,
+  );
   const page = await theme.load(
-    { path: message.path, url: message.url },
     {
-      site,
-      sites: Object.entries(message.config.sites).map(([id, value]: any) => ({
-        id,
-        ...value,
-      })),
-      repositories: new RepositoryRegistry(entries),
+      path: message.path,
+      url: message.url,
+      hostname: message.context?.hostname,
     },
+    { site, sites, ...sdk },
   );
   const body = page.redirect
     ? ""

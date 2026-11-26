@@ -158,6 +158,8 @@ try {
         const script=/src="([^\"]+main.js)"/.exec(html)?.[1];if(!script||(await fetch(base+script)).status!==200)throw Error('Theme client assets failed');console.log('PASS: '+path+' SSR and theme assets');
       }
       const snapshot=await(await fetch(base+'/api/repositories/guide/snapshot')).json();const result=await(await fetch(base+'/api/repositories/guide/search?'+new URLSearchParams({commit:snapshot.commitSha,q:'星河灰度'}))).json();if(!Array.isArray(result)||!result.length)throw Error('Git search failed');console.log('PASS: real Gitea content, private npm themes, Git search');
+      const releaseResponse=await fetch(base+'/api/repositories/guide/releases/v1.0.0');const release=await releaseResponse.json();if(!releaseResponse.ok||!release.assets?.length)throw Error('Release metadata failed');const attachment=await fetch(base+release.assets[0].downloadUrl);if(!attachment.ok||!attachment.headers.get('content-disposition')?.includes('attachment')||(await attachment.arrayBuffer()).byteLength===0)throw Error('Release attachment failed');
+      const packageName=${JSON.stringify(config.defaults.sites.docs.theme.package)};const version=${JSON.stringify(config.defaults.sites.docs.theme.version)};const npmFile=await fetch(base+'/api/npm/demo/files/'+encodeURIComponent(packageName)+'/'+version+'/package.json');if(!npmFile.ok||(await npmFile.json()).name!==packageName)throw Error('Private npm file failed');console.log('PASS: container release metadata/attachment and private npm single-file download');
     `).trim(),
     );
     const { chromium, expect } = await import("@playwright/test");

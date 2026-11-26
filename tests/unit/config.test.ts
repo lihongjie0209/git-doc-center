@@ -68,3 +68,64 @@ describe("configuration", () => {
     }
   });
 });
+it("validates binding pairs and stable registry identifiers without accepting embedded credentials", () => {
+  const theme = { package: "theme", version: "1.0.0" };
+  const parse = (sites: object, npmRegistries?: object) =>
+    parseWorkspace(JSON.stringify({ repositories: {}, sites, npmRegistries }));
+  const site = {
+    title: "Docs",
+    theme,
+    bindings: [
+      { domain: "DOCS.Example.COM.", basePath: "/" },
+      { domain: "www.example.cn", basePath: "/help/docs" },
+    ],
+  };
+  expect(parse({ docs: site }).sites.docs.bindings?.[0].domain).toBe(
+    "docs.example.com",
+  );
+  expect(parse({ docs: site }).sites.docs.basePath).toBe("/");
+  expect(
+    parse({
+      a: { ...site, bindings: [{ domain: "a.test", basePath: "/" }] },
+      b: { ...site, bindings: [{ domain: "b.test", basePath: "/" }] },
+    }).sites,
+  ).toHaveProperty("b");
+  for (const value of [
+    { ...site, bindings: [] },
+    { ...site, bindings: [{ domain: "https://example.com", basePath: "/" }] },
+    { ...site, bindings: [{ domain: "example.com", basePath: "/a/" }] },
+    { ...site, bindings: [{ domain: "example.com", basePath: "/a?b" }] },
+    { ...site, bindings: [{ domain: "example.com", basePath: "//a" }] },
+    { ...site, bindings: [{ domain: "example.com", basePath: "/a/../b" }] },
+    {
+      ...site,
+      bindings: [
+        { domain: "EXAMPLE.COM", basePath: "/" },
+        { domain: "example.com.", basePath: "/" },
+      ],
+    },
+  ])
+    expect(() => parse({ docs: value })).toThrow();
+  expect(() => parse({ a: site, b: site })).toThrow("Duplicate");
+  expect(
+    parse(
+      {},
+      {
+        private: {
+          url: "http://127.0.0.1:14873/",
+          credentialRef: "npm-secret",
+        },
+      },
+    ).npmRegistries,
+  ).toHaveProperty("private");
+  for (const url of [
+    "https://token@example.com",
+    "file:///tmp/npm",
+    "https://example.com/?token=secret",
+    "https://example.com/#fragment",
+  ])
+    expect(() => parse({}, { private: { url } })).toThrow();
+  expect(() =>
+    parse({}, { "bad/id": { url: "https://registry.npmjs.org" } }),
+  ).toThrow();
+});

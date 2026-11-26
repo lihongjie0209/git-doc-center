@@ -4,3 +4,6 @@ export * from "./themes.js";
 export * from "./sdk.js";
 export * from "./platform.js";
 export * from "./server.js";
+export * from "./server-sdk.js";
+export * from "./releases.js";
+export * from "./npm-files.js";

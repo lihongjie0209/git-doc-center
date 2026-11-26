@@ -181,3 +181,11 @@ workers 是每个主题制品的进程数，允许 1–8；maxQueued 是每个�
 搜索在每个 Node 进程中最多执行 4 个 git grep，最多等待 32 个任务，总超时 3 秒；队列满或执行失败时搜索 API 返回 503。缓存命中不进入扫描队列。
 
 HTML 根据 Accept-Encoding 使用 gzip，带 Vary 响应头，缓存压缩结果与整页缓存同生命周期。Markdown 解析结果按完整源内容缓存，最多 128 项、估算 8 MiB；OpenAPI 按 commit 与文件路径保留最多 2 份解析规范，每份最多缓存 64 个接口的展示数据。
+
+## 多域名挂载与资源 SDK
+
+同一站点可配置多个 `bindings: [{domain, basePath}]`，分别挂载到不同域名和路径。主题上下文收到实际挂载路径，整页缓存按域名与挂载隔离；原有只配置 basePath 的站点保持兼容。
+
+全局 `repositories` 的仓库 ID 用于 Release 列表、详情与附件下载；`npmRegistries` 的 Registry ID 用于从公共/私有 NPM 包中读取精确版本的单个文件。主题服务端和客户端 SDK 均可使用，认证保留在主进程。
+
+配置、API 和调用示例见 [全局资源与 SDK](docs/resource-sdk.md)、[域名与路径](docs/domain-mounts.md)。开发任务通过 [Herdr 工作流](docs/agent-workflow.md) 派发、交接和验收。

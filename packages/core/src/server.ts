@@ -4,12 +4,12 @@ import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { inside } from "./themes.js";
 import type { Platform } from "./platform.js";
-import { PageCache } from "./page-cache.js";
-import { HtmlResponse } from "./html-response.js";
+import { registerSitePages } from "./site-pages.js";
+import { registerResourceRoutes } from "./resource-routes.js";
+import { resolveSiteInfos, requestHostname } from "./domains.js";
 export function createServer(platform: Platform) {
   const server = Fastify({ logger: false });
-  const pages = new PageCache();
-  const html = new HtmlResponse();
+  registerResourceRoutes(server, platform);
   server.post("/internal/refresh", async (request, reply) => {
     const token = platform.bootstrap.webhookToken;
     if (!token) return reply.code(404).send();
@@ -27,11 +27,15 @@ export function createServer(platform: Platform) {
     ready: !!platform.current,
     release: platform.current?.id,
   }));
-  server.get("/api/sites", async () =>
-    Object.entries(platform.current!.config.sites).map(([id, site]) => ({
-      id,
+  server.get("/api/sites", (request) =>
+    resolveSiteInfos(
+      platform.current!.config.sites,
+      requestHostname(request.headers.host),
+    ).map((site) => ({
+      id: site.id,
       title: site.title,
       basePath: site.basePath,
+      ...(site.bindings ? { bindings: site.bindings } : {}),
     })),
   );
   server.get("/api/repositories", async () =>
@@ -199,54 +203,6 @@ export function createServer(platform: Platform) {
       }
     },
   );
-  server.get("/*", async (request, reply) => {
-    const lease = platform.acquire();
-    try {
-      const path = new URL(request.url, "http://localhost").pathname;
-      const match = Object.entries(lease.release.config.sites)
-        .sort((a, b) => b[1].basePath.length - a[1].basePath.length)
-        .find(
-          ([, site]) =>
-            site.basePath === "/" ||
-            path === site.basePath ||
-            path.startsWith(`${site.basePath}/`),
-        );
-      if (!match) return reply.code(404).send({ error: "Site not found" });
-      const [id, site] = match;
-      const artifact = lease.release.themes.get(id)!;
-      const result = await pages.get(
-        JSON.stringify([lease.release.id, id, request.url]),
-        (site.cache?.ttlSeconds ?? 0) * 1000,
-        () =>
-          lease.release.runtimes
-            .get(artifact.id)!
-            .render(
-              id,
-              lease.release.config,
-              lease.release.repositories,
-              site.basePath === "/"
-                ? path
-                : path.slice(site.basePath.length) || "/",
-              request.url,
-              artifact,
-            ),
-      );
-      if (result.redirect)
-        return reply
-          .code(result.status)
-          .header("Location", result.redirect)
-          .send();
-      const response = await html.body(
-        result,
-        request.headers["accept-encoding"],
-      );
-      reply.header("Vary", "Accept-Encoding");
-      if (response.encoding)
-        reply.header("Content-Encoding", response.encoding);
-      return reply.code(result.status).type("text/html").send(response.body);
-    } finally {
-      lease.dispose();
-    }
-  });
+  registerSitePages(server, platform);
   return server;
 }

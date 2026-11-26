@@ -8,14 +8,18 @@ vi.mock("node:child_process", async (importOriginal) => ({
 import { ThemeRuntime } from "../../packages/core/src/runtime.js";
 import { RepositoryRegistry, Repository } from "../../packages/core/src/git.js";
 const artifact = { id: "a", directory: "/tmp", serverEntry: "/tmp/server.mjs" };
-function setup(sourceMode = true, timeoutMs?: number) {
+function setup(
+  sourceMode = true,
+  timeoutMs?: number,
+  handler?: import("../../packages/core/src/resource-file.js").ResourceHandler,
+) {
   const process = Object.assign(new EventEmitter(), {
     send: vi.fn(),
     kill: vi.fn(),
   });
   child.current = process;
   return {
-    runtime: new ThemeRuntime(artifact, sourceMode, timeoutMs),
+    runtime: new ThemeRuntime(artifact, sourceMode, timeoutMs, handler),
     process,
   };
 }
@@ -179,4 +183,129 @@ it("honors a configured worker timeout longer than the default", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("routes only active render resource RPC calls and handles service errors", async () => {
+  const handler = vi.fn().mockResolvedValue({ items: [] });
+  const { runtime, process } = setup(true, undefined, handler);
+  const result = runtime.render(
+    "site",
+    config,
+    registry,
+    "/",
+    "/",
+    artifact,
+    undefined,
+    { hostname: "docs.test", basePath: "/docs" },
+  );
+  expect(process.send.mock.calls[0][0].context).toEqual({
+    hostname: "docs.test",
+    basePath: "/docs",
+  });
+  process.emit("message", {
+    type: "resource-call",
+    renderId: 999,
+    rpcId: 1,
+    method: "releases.list",
+    args: ["repo"],
+  });
+  expect(handler).not.toHaveBeenCalled();
+  process.emit("message", {
+    type: "resource-call",
+    renderId: 1,
+    rpcId: 2,
+    method: "releases.list",
+    args: ["repo"],
+  });
+  await vi.waitFor(() =>
+    expect(process.send).toHaveBeenCalledWith(
+      { type: "resource-result", rpcId: 2, result: { items: [] } },
+      expect.any(Function),
+    ),
+  );
+  handler.mockRejectedValueOnce(
+    Object.assign(new Error("missing"), { statusCode: 404 }),
+  );
+  process.emit("message", {
+    type: "resource-call",
+    renderId: 1,
+    rpcId: 3,
+    method: "releases.get",
+    args: ["repo", "v1"],
+  });
+  await vi.waitFor(() =>
+    expect(process.send).toHaveBeenCalledWith(
+      {
+        type: "resource-result",
+        rpcId: 3,
+        error: { message: "missing", statusCode: 404 },
+      },
+      expect.any(Function),
+    ),
+  );
+  handler.mockRejectedValueOnce("failure");
+  process.emit("message", {
+    type: "resource-call",
+    renderId: 1,
+    rpcId: 4,
+    method: "releases.list",
+    args: ["repo"],
+  });
+  await vi.waitFor(() =>
+    expect(process.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rpcId: 4,
+        error: { message: "Resource request failed", statusCode: undefined },
+      }),
+      expect.any(Function),
+    ),
+  );
+  handler.mockImplementationOnce(async () => {
+    (process as any).connected = false;
+    return {};
+  });
+  process.emit("message", {
+    type: "resource-call",
+    renderId: 1,
+    rpcId: 5,
+    method: "releases.list",
+    args: ["repo"],
+  });
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(4));
+  process.emit("message", { id: 1, result: { html: "ok", status: 200 } });
+  await result;
+  runtime.close();
+  const unavailable = setup();
+  const pending = unavailable.runtime.render(
+    "site",
+    config,
+    registry,
+    "/",
+    "/",
+    artifact,
+  );
+  unavailable.process.emit("message", {
+    type: "resource-call",
+    renderId: 1,
+    rpcId: 1,
+    method: "releases.list",
+    args: ["repo"],
+  });
+  await vi.waitFor(() =>
+    expect(unavailable.process.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: {
+          message: "Resource services unavailable",
+          statusCode: undefined,
+        },
+      }),
+      expect.any(Function),
+    ),
+  );
+  unavailable.process.emit("message", {
+    id: 1,
+    result: { html: "ok", status: 200 },
+  });
+  await pending;
+  unavailable.runtime.close();
 });

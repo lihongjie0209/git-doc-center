@@ -3,6 +3,11 @@ import { fileURLToPath } from "node:url";
 import type { WorkspaceConfig } from "./config.js";
 import type { ThemeArtifact } from "./themes.js";
 import type { RepositoryRegistry } from "./git.js";
+import type { ResourceHandler } from "./resource-file.js";
+export interface RenderRequestContext {
+  hostname?: string;
+  basePath?: string;
+}
 export interface RenderResult {
   html: string;
   status: number;
@@ -26,6 +31,7 @@ export class ThemeRuntime {
     private artifact: ThemeArtifact,
     private sourceMode = import.meta.url.endsWith(".ts"),
     private timeoutMs = 10000,
+    private resourceHandler?: ResourceHandler,
   ) {
     this.spawn();
   }
@@ -47,6 +53,40 @@ export class ThemeRuntime {
     this.child = child;
     this.alive = true;
     child.on("message", (message: any) => {
+      if (message.type === "resource-call") {
+        if (!this.pending.has(message.renderId)) return;
+        const reply = (value: object) => {
+          if (
+            this.child === child &&
+            child.connected !== false &&
+            this.pending.has(message.renderId)
+          )
+            child.send(
+              { type: "resource-result", rpcId: message.rpcId, ...value },
+              () => {},
+            );
+        };
+        void Promise.resolve()
+          .then(() => {
+            if (!this.resourceHandler)
+              throw new Error("Resource services unavailable");
+            return this.resourceHandler(message.method, message.args);
+          })
+          .then(
+            (result) => reply({ result }),
+            (error) =>
+              reply({
+                error: {
+                  message:
+                    error instanceof Error
+                      ? error.message
+                      : "Resource request failed",
+                  statusCode: error?.statusCode,
+                },
+              }),
+          );
+        return;
+      }
       const pending = this.pending.get(message.id);
       if (!pending) return;
       clearTimeout(pending.timer);
@@ -80,6 +120,7 @@ export class ThemeRuntime {
     url: string,
     artifact: ThemeArtifact,
     signal?: AbortSignal,
+    context?: RenderRequestContext,
   ): Promise<RenderResult> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.stopped) return Promise.reject(new Error("Theme runtime closed"));
@@ -99,6 +140,7 @@ export class ThemeRuntime {
         {
           id,
           siteId,
+          context,
           config,
           repositories: [...registry.entries.values()].map((r) => ({
             id: r.id,
