@@ -27,7 +27,9 @@
     "docker:verify": "node scripts/docker-verify.mjs",
     "docker:test:demo": "node scripts/docker-verify.mjs --demo",
     "benchmark": "node scripts/benchmark-performance.mjs",
-    "benchmark:k6": "node scripts/k6.mjs"
+    "benchmark:k6": "node scripts/k6.mjs",
+    "package:release": "npm run build && node scripts/package-release.mjs",
+    "test:package": "node scripts/verify-release.mjs"
   },
   "dependencies": {
     "fastify": "^5.6.0",
@@ -58,5 +60,6 @@
   },
   "engines": {
     "node": ">=24.0.0"
-  }
+  },
+  "version": "0.1.0"
 }

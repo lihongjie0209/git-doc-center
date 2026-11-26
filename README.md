@@ -2,6 +2,8 @@
 
 基于 React SSR 的多站点文档服务。平台维护全局 Git 仓库池，所有主题都能访问其中任意仓库；文档解析、跨仓库聚合、站点内部路由及界面均由 npm 主题实现，没有平台级内容插件。
 
+代码仓库：[lihongjie0209/git-doc-center](https://github.com/lihongjie0209/git-doc-center)。`0.1.x` 是 0.1 系列开发分支，首次发布标签为 `0.1.0`。安装包、Docker 镜像包和 SHA256 校验文件见 [GitHub Releases](https://github.com/lihongjie0209/git-doc-center/releases)；自动测试与打包见 [Actions](https://github.com/lihongjie0209/git-doc-center/actions)。发布流程见 [CI 文档](docs/ci.md) 和 [版本维护](docs/releasing.md)。
+
 ## 开发与启动
 
 要求 Node.js 24+、npm、系统 Git；集成测试需要 Docker Compose 和 Chromium。
