@@ -112,7 +112,7 @@ jobs:
         run: docker compose -f infra/compose.yaml down --volumes --remove-orphans
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/')
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 15

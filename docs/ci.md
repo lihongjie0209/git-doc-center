@@ -1,6 +1,6 @@
 # CI 与 GitHub Release
 
-`.github/workflows/release.yaml` 是唯一验证与发布流水线，替换旧 `test.yaml`。`main`、`0.1.x` 的 push 和以这两个分支为目标的 PR 自动验证、打包；`0.1.*` tag push 验证后发布。还支持手动 workflow_dispatch 验证指定 ref（不会触发 Release job）。后续开发默认在 `0.1.x`，首版 tag 为 `0.1.0`，不使用 `v` 前缀。流水线不创建或推送 tag，也不发布 npm 包或 GHCR 镜像。
+`.github/workflows/release.yaml` 是唯一验证与发布流水线，替换旧 `test.yaml`。`main`、`0.1.x` 的 push 和以这两个分支为目标的 PR 自动验证、打包；`0.1.*` tag push 验证后发布。还支持手动 workflow_dispatch 验证指定 ref：分支只验证打包；标签仍须通过完整验证和版本检查才发布，供推送事件未触发时恢复。后续开发默认在 `0.1.x`，首版 tag 为 `0.1.0`，不使用 `v` 前缀。流水线不创建或推送 tag，也不发布 npm 包或 GHCR 镜像。
 
 ## 验证与产物
 
@@ -16,7 +16,7 @@
 
 ## 发布策略与恢复
 
-只有 push tag 事件能进入 Release job，且必须依赖整个验证 job 成功。两个 job 都校验 checkout HEAD 等于事件 SHA；tag 还必须精确等于根 `package.json` 的 version，版本必须符合 `0.1.N`（N 为无多余前导零的非负整数），并且 tag 解引用提交必须等于事件 SHA。tag 过滤器允许的非法版本也会在这里被拒绝。
+只有 push tag 或手动选择 tag 的事件能进入 Release job，且必须依赖整个验证 job 成功。两个 job 都校验 checkout HEAD 等于事件 SHA；tag 还必须精确等于根 `package.json` 的 version，版本必须符合 `0.1.N`（N 为无多余前导零的非负整数），并且 tag 解引用提交必须等于事件 SHA。tag 过滤器允许的非法版本也会在这里被拒绝。
 
 Release job 下载本次运行的已验证资产，再次校验两项校验和与文件名。使用默认 `GITHUB_TOKEN` 创建 draft；如果 `docs/releases/$VERSION.md` 存在则作为 notes，后续版本没有对应文件时使用 GitHub 自动生成 notes。资产上传后，重新下载 draft 的三个文件并验证，再公开 Release。
 
